@@ -13,3 +13,14 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Environment & Sensitive Config
+.env
+.env.*
+*.env
+
+# Backend uploads & binaries
+backend/uploads/
+backend/mywaifu-backend
+backend/*.exe
+backend/*.out
