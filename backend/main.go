@@ -50,8 +50,11 @@ func main() {
 		store.BattleHandler(w, r)
 	})
 
-	port := "8080"
-	fmt.Printf("Server mywaifu backend berjalan di http://localhost:%s\n", port)
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	fmt.Printf("Server mywaifu backend berjalan di port %s\n", port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
 }
 
