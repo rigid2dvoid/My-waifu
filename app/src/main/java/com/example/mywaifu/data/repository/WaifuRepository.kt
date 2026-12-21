@@ -104,6 +104,43 @@ class WaifuRepository(private val context: Context) {
         prefs.edit().putString("waifus_list", rawJson).apply()
     }
 
+    suspend fun syncLocalWaifusToSupabase(): Boolean = withContext(Dispatchers.IO) {
+        val token = SupabaseConfig.accessToken ?: return@withContext false
+        if (!SupabaseConfig.isConfigured) return@withContext false
+
+        val currentWaifus = getWaifus()
+        if (currentWaifus.isEmpty()) return@withContext true
+
+        var updatedAny = false
+        val updatedList = currentWaifus.map { waifu ->
+            if (!waifu.imagePath.startsWith("http://") && !waifu.imagePath.startsWith("https://")) {
+                val localFile = File(waifu.imagePath)
+                if (localFile.exists()) {
+                    val imageBytes = localFile.readBytes()
+                    val remoteUrl = SupabaseClient.uploadWaifuImage("${waifu.id}.jpg", imageBytes, token)
+                    if (remoteUrl != null) {
+                        val syncedWaifu = waifu.copy(imagePath = remoteUrl)
+                        SupabaseClient.postWaifuToDb(syncedWaifu, token)
+                        updatedAny = true
+                        syncedWaifu
+                    } else {
+                        waifu
+                    }
+                } else {
+                    waifu
+                }
+            } else {
+                SupabaseClient.postWaifuToDb(waifu, token)
+                waifu
+            }
+        }
+
+        if (updatedAny) {
+            saveWaifus(updatedList)
+        }
+        true
+    }
+
     suspend fun addWaifu(name: String, reason: String, imageUri: Uri): Boolean = withContext(Dispatchers.IO) {
         val currentList = getWaifus()
         if (currentList.size >= 30) return@withContext false

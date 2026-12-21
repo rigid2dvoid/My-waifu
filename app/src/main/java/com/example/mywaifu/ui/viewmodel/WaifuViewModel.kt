@@ -54,6 +54,15 @@ class WaifuViewModel(private val repository: WaifuRepository) : ViewModel() {
         _waifus.value = list
         _playerName.value = name
         _tier.value = repository.getTier(list.size)
+
+        if (_isLoggedIn.value) {
+            viewModelScope.launch {
+                repository.syncLocalWaifusToSupabase()
+                val updatedList = repository.getWaifus()
+                _waifus.value = updatedList
+                _tier.value = repository.getTier(updatedList.size)
+            }
+        }
     }
 
     fun login(email: String, password: String) {

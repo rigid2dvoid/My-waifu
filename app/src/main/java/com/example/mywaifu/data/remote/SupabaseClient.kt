@@ -23,7 +23,9 @@ data class AuthResponse(
     @SerialName("refresh_token") val refreshToken: String? = null,
     val user: AuthUser? = null,
     val error: String? = null,
-    @SerialName("error_description") val errorDescription: String? = null
+    @SerialName("error_description") val errorDescription: String? = null,
+    val msg: String? = null,
+    val message: String? = null
 )
 
 @Serializable
@@ -63,14 +65,28 @@ object SupabaseClient {
             val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
             val rawJson = responseStream.bufferedReader().use { it.readText() }
 
-            val response = json.decodeFromString<AuthResponse>(rawJson)
+            val response = try {
+                json.decodeFromString<AuthResponse>(rawJson)
+            } catch (_: Exception) {
+                AuthResponse(error = "Parse error")
+            }
+
             val token = response.accessToken
             val userId = response.user?.id
 
-            if (responseCode in 200..299 && !token.isNullOrBlank() && !userId.isNullOrBlank()) {
-                AuthResult.Success(token, userId, email)
+            if (responseCode in 200..299) {
+                if (!token.isNullOrBlank() && !userId.isNullOrBlank()) {
+                    AuthResult.Success(token, userId, email)
+                } else if (!userId.isNullOrBlank()) {
+                    AuthResult.Error("Pendaftaran berhasil! Coba tombol 'Masuk' atau matikan 'Confirm Email' di Supabase Dashboard.")
+                } else {
+                    AuthResult.Error(response.msg ?: response.message ?: "Sign up failed ($responseCode)")
+                }
+            } else if (responseCode == 429) {
+                AuthResult.Error("Batas email tercapai (429 Rate Limit). Silakan matikan 'Confirm Email' di Supabase Dashboard (Authentication > Providers > Email) agar tidak dibatasi.")
             } else {
-                AuthResult.Error(response.errorDescription ?: response.error ?: "Sign up failed ($responseCode)")
+                val errMsg = response.errorDescription ?: response.msg ?: response.message ?: response.error ?: "Sign up failed ($responseCode)"
+                AuthResult.Error(errMsg)
             }
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Network error")
@@ -104,14 +120,30 @@ object SupabaseClient {
             val responseStream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
             val rawJson = responseStream.bufferedReader().use { it.readText() }
 
-            val response = json.decodeFromString<AuthResponse>(rawJson)
+            val response = try {
+                json.decodeFromString<AuthResponse>(rawJson)
+            } catch (_: Exception) {
+                AuthResponse(error = "Parse error")
+            }
+
             val token = response.accessToken
             val userId = response.user?.id
 
             if (responseCode in 200..299 && !token.isNullOrBlank() && !userId.isNullOrBlank()) {
                 AuthResult.Success(token, userId, email)
+            } else if (responseCode == 429) {
+                AuthResult.Error("Batas percobaan masuk tercapai (429 Rate Limit). Silakan tunggu sebentar.")
             } else {
-                AuthResult.Error(response.errorDescription ?: response.error ?: "Sign in failed ($responseCode)")
+                val rawErr = response.errorDescription ?: response.msg ?: response.message ?: response.error ?: ""
+                val errMsg = when {
+                    rawErr.contains("Email not confirmed", ignoreCase = true) ->
+                        "Email belum dikonfirmasi! Matikan 'Confirm Email' di Supabase (Authentication > Providers > Email) agar bisa langsung masuk."
+                    rawErr.contains("Invalid login credentials", ignoreCase = true) ->
+                        "Email atau Password salah."
+                    rawErr.isNotBlank() -> rawErr
+                    else -> "Sign in failed ($responseCode)"
+                }
+                AuthResult.Error(errMsg)
             }
         } catch (e: Exception) {
             AuthResult.Error(e.localizedMessage ?: "Network error")
@@ -130,6 +162,7 @@ object SupabaseClient {
             val authToken = token ?: SupabaseConfig.anonKey
             connection.setRequestProperty("Authorization", "Bearer $authToken")
             connection.setRequestProperty("Content-Type", "image/jpeg")
+            connection.setRequestProperty("x-upsert", "true")
 
             connection.outputStream.use { os: OutputStream ->
                 os.write(imageBytes)
@@ -140,6 +173,8 @@ object SupabaseClient {
             if (responseCode in 200..299) {
                 "${SupabaseConfig.url}/storage/v1/object/public/waifu-images/$filename"
             } else {
+                val errText = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                android.util.Log.e("SupabaseStorage", "Upload failed ($responseCode): $errText")
                 null
             }
         } catch (e: Exception) {
