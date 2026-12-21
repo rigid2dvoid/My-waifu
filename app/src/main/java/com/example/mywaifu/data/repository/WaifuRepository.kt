@@ -171,6 +171,7 @@ class WaifuRepository(private val context: Context) {
     suspend fun deleteWaifu(id: String) = withContext(Dispatchers.IO) {
         val token = SupabaseConfig.accessToken
         SupabaseClient.deleteWaifuFromDb(id, token)
+        SupabaseClient.deleteStorageImage("$id.jpg", token)
 
         val currentList = getWaifus()
         val updatedList = currentList.filterNot { it.id == id }

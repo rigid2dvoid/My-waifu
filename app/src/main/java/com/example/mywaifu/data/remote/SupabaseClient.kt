@@ -253,6 +253,25 @@ object SupabaseClient {
             false
         }
     }
+
+    suspend fun deleteStorageImage(filename: String, token: String?): Boolean = withContext(Dispatchers.IO) {
+        if (!SupabaseConfig.isConfigured) return@withContext false
+        try {
+            val endpoint = "${SupabaseConfig.url}/storage/v1/object/waifu-images/$filename"
+            val url = URL(endpoint)
+            val connection = url.openConnection() as HttpURLConnection
+            connection.requestMethod = "DELETE"
+            connection.setRequestProperty("apikey", SupabaseConfig.anonKey)
+            val authToken = token ?: SupabaseConfig.anonKey
+            connection.setRequestProperty("Authorization", "Bearer $authToken")
+
+            val responseCode = connection.responseCode
+            responseCode in 200..299
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
 }
 
 sealed class AuthResult {
