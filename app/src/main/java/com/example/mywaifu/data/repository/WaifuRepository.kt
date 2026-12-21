@@ -7,7 +7,9 @@ import android.net.Uri
 import com.example.mywaifu.data.model.PerWaifuJson
 import com.example.mywaifu.data.model.PlayerDataJson
 import com.example.mywaifu.data.model.Waifu
+import com.example.mywaifu.data.remote.AuthResult
 import com.example.mywaifu.data.remote.SupabaseClient
+import com.example.mywaifu.data.remote.SupabaseConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -21,8 +23,67 @@ class WaifuRepository(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
     private val prefs = context.getSharedPreferences("mywaifu_prefs", Context.MODE_PRIVATE)
 
+    init {
+        restoreSession()
+    }
+
+    private fun restoreSession() {
+        val token = prefs.getString("access_token", null)
+        val uId = prefs.getString("user_id", null)
+        val uEmail = prefs.getString("user_email", null)
+
+        SupabaseConfig.accessToken = token
+        SupabaseConfig.userId = uId
+        SupabaseConfig.userEmail = uEmail
+    }
+
+    fun isAuthenticated(): Boolean {
+        return !SupabaseConfig.accessToken.isNullOrBlank()
+    }
+
+    suspend fun signUp(email: String, password: String): AuthResult {
+        val result = SupabaseClient.signUp(email, password)
+        if (result is AuthResult.Success) {
+            saveSession(result.token, result.userId, result.email)
+        }
+        return result
+    }
+
+    suspend fun signIn(email: String, password: String): AuthResult {
+        val result = SupabaseClient.signIn(email, password)
+        if (result is AuthResult.Success) {
+            saveSession(result.token, result.userId, result.email)
+        }
+        return result
+    }
+
+    fun signOut() {
+        prefs.edit()
+            .remove("access_token")
+            .remove("user_id")
+            .remove("user_email")
+            .apply()
+
+        SupabaseConfig.accessToken = null
+        SupabaseConfig.userId = null
+        SupabaseConfig.userEmail = null
+    }
+
+    private fun saveSession(token: String, userId: String, email: String) {
+        prefs.edit()
+            .putString("access_token", token)
+            .putString("user_id", userId)
+            .putString("user_email", email)
+            .apply()
+
+        SupabaseConfig.accessToken = token
+        SupabaseConfig.userId = userId
+        SupabaseConfig.userEmail = email
+    }
+
     fun getPlayerName(): String {
-        return prefs.getString("player_name", "Player") ?: "Player"
+        val emailName = SupabaseConfig.userEmail?.substringBefore("@")
+        return prefs.getString("player_name", emailName ?: "Player") ?: "Player"
     }
 
     fun setPlayerName(name: String) {
@@ -52,8 +113,8 @@ class WaifuRepository(private val context: Context) {
         val localPath = localPathAndBytes.first
         val imageBytes = localPathAndBytes.second
 
-        // Upload to Supabase if configured, otherwise use local path
-        val remoteUrl = SupabaseClient.uploadWaifuImage("$id.jpg", imageBytes)
+        val token = SupabaseConfig.accessToken
+        val remoteUrl = SupabaseClient.uploadWaifuImage("$id.jpg", imageBytes, token)
         val finalImagePath = remoteUrl ?: localPath
 
         val newWaifu = Waifu(
@@ -63,8 +124,7 @@ class WaifuRepository(private val context: Context) {
             imagePath = finalImagePath
         )
 
-        // Try posting waifu DB record to Supabase
-        SupabaseClient.postWaifuToDb(newWaifu)
+        SupabaseClient.postWaifuToDb(newWaifu, token)
 
         val updatedList = currentList + newWaifu
         saveWaifus(updatedList)
@@ -72,6 +132,9 @@ class WaifuRepository(private val context: Context) {
     }
 
     suspend fun deleteWaifu(id: String) = withContext(Dispatchers.IO) {
+        val token = SupabaseConfig.accessToken
+        SupabaseClient.deleteWaifuFromDb(id, token)
+
         val currentList = getWaifus()
         val updatedList = currentList.filterNot { it.id == id }
         saveWaifus(updatedList)
@@ -134,7 +197,7 @@ class WaifuRepository(private val context: Context) {
             val originalBytes = inputStream.readBytes()
             inputStream.close()
 
-            val maxBytes = 1 * 1024 * 1024 // 1 MB limit
+            val maxBytes = 1 * 1024 * 1024
 
             val finalBytes = if (originalBytes.size <= maxBytes) {
                 originalBytes

@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.mywaifu.data.model.PlayerDataJson
 import com.example.mywaifu.data.model.Waifu
+import com.example.mywaifu.data.remote.AuthResult
 import com.example.mywaifu.data.repository.WaifuRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,9 @@ import kotlinx.serialization.json.Json
 class WaifuViewModel(private val repository: WaifuRepository) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+    private val _isLoggedIn = MutableStateFlow(repository.isAuthenticated())
+    val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     private val _waifus = MutableStateFlow<List<Waifu>>(emptyList())
     val waifus: StateFlow<List<Waifu>> = _waifus.asStateFlow()
@@ -36,16 +40,62 @@ class WaifuViewModel(private val repository: WaifuRepository) : ViewModel() {
     private val _isProcessing = mutableStateOf(false)
     val isProcessing: State<Boolean> = _isProcessing
 
+    private val _authError = mutableStateOf<String?>(null)
+    val authError: State<String?> = _authError
+
     init {
         loadData()
     }
 
     fun loadData() {
+        _isLoggedIn.value = repository.isAuthenticated()
         val list = repository.getWaifus()
         val name = repository.getPlayerName()
         _waifus.value = list
         _playerName.value = name
         _tier.value = repository.getTier(list.size)
+    }
+
+    fun login(email: String, password: String) {
+        _isProcessing.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val result = repository.signIn(email, password)
+            _isProcessing.value = false
+            when (result) {
+                is AuthResult.Success -> {
+                    _isLoggedIn.value = true
+                    loadData()
+                }
+                is AuthResult.Error -> {
+                    _authError.value = result.message
+                }
+            }
+        }
+    }
+
+    fun register(email: String, password: String) {
+        _isProcessing.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val result = repository.signUp(email, password)
+            _isProcessing.value = false
+            when (result) {
+                is AuthResult.Success -> {
+                    _isLoggedIn.value = true
+                    loadData()
+                }
+                is AuthResult.Error -> {
+                    _authError.value = result.message
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        repository.signOut()
+        _isLoggedIn.value = false
+        _opponentData.value = null
     }
 
     fun updatePlayerName(newName: String) {
